@@ -24,7 +24,17 @@ jobs:
           sudo apt-get install -y apt-utils dpkg-dev jq shellcheck
 
       - name: Check scripts
-        run: shellcheck scripts/*.sh
+        run: |
+          shellcheck install.sh scripts/*.sh
+          python3 -m py_compile scripts/test-https-server.py
+          if bash install.sh unexpected >/dev/null 2>&1; then
+            echo 'install.sh unexpectedly accepted an argument.' >&2
+            exit 1
+          fi
+          if sudo -u nobody bash install.sh >/dev/null 2>&1; then
+            echo 'install.sh unexpectedly ran without root.' >&2
+            exit 1
+          fi
 
       - name: Fetch and verify qualified packages
         env:
@@ -46,23 +56,72 @@ jobs:
         run: |
           scripts/build-repository.sh \
             .work/packages public stable "$APT_SIGNING_KEY"
-          install -m 0644 flecha.sources CNAME public/
+          install -m 0644 flecha.sources CNAME install.sh public/
 
       - name: Validate repository metadata
         run: scripts/validate-repository.sh public stable
 
-      - name: Clean-install through APT
+      - name: Clean-install through bootstrap installer
         run: |
-          sudo install -m 0644 public/flecha-archive-keyring.gpg \
-            /etc/apt/keyrings/flecha-archive-keyring.gpg
-          sed "s|https://apt.flecha-lang.org|file:$PWD/public|" \
-            flecha.sources \
-            | sudo tee /etc/apt/sources.list.d/flecha-test.sources >/dev/null
-          sudo apt-get update
-          sudo apt-get install -y flecha
-          test "$(flecha --version)" = 'flecha 0.4.0'
-          test "$(longbow --version)" = 'longbow 0.4.0'
-          test -x /usr/bin/flecha-lsp
-          printf 'module main;\n\ni32 main() { return 0; }\n' > .work/main.fl
-          flecha build .work/main.fl --root .work -o .work/flecha-smoke
-          .work/flecha-smoke
+          test_key_sha=$(sha256sum public/flecha-archive-keyring.gpg | awk '{ print $1 }')
+          sed -i \
+            "s/^readonly ARCHIVE_KEY_SHA256='[^']*'/readonly ARCHIVE_KEY_SHA256='$test_key_sha'/" \
+            public/install.sh
+
+          mkdir -p .work/tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj '/CN=apt.flecha-lang.org' \
+            -addext 'subjectAltName=DNS:apt.flecha-lang.org' \
+            -addext 'basicConstraints=critical,CA:TRUE' \
+            -addext 'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign' \
+            -addext 'extendedKeyUsage=serverAuth' \
+            -keyout .work/tls/server.key \
+            -out .work/tls/server.crt
+
+          network="flecha-apt-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          server="flecha-apt-server-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            docker rm --force "$server" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create "$network"
+          docker run --detach --name "$server" \
+            --network "$network" \
+            --network-alias apt.flecha-lang.org \
+            --volume "$PWD/public:/srv:ro" \
+            --volume "$PWD/scripts/test-https-server.py:/test-https-server.py:ro" \
+            --volume "$PWD/.work/tls:/tls:ro" \
+            python:3.13-slim \
+            python /test-https-server.py /srv /tls/server.crt /tls/server.key
+
+          for _ in {1..15}; do
+            if docker logs "$server" 2>&1 | grep -Fxq ready; then
+              break
+            fi
+            sleep 1
+          done
+          docker logs "$server" 2>&1 | grep -Fxq ready
+
+          docker run --rm \
+            --network "$network" \
+            --volume "$PWD/.work/tls/server.crt:/usr/local/share/ca-certificates/flecha-test.crt:ro" \
+            ubuntu:24.04 \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y ca-certificates curl
+              update-ca-certificates
+              curl --proto "=https" --tlsv1.2 --fail --show-error --silent --location \
+                https://apt.flecha-lang.org/install.sh | bash
+              test "$(flecha --version)" = "flecha 0.4.0"
+              test "$(longbow --version)" = "longbow 0.4.0"
+              test -x /usr/bin/flecha-lsp
+              mkdir -p /tmp/flecha-smoke
+              printf "module main;\n\ni32 main() { return 0; }\n" \
+                > /tmp/flecha-smoke/main.fl
+              flecha build /tmp/flecha-smoke/main.fl \
+                --root /tmp/flecha-smoke \
+                -o /tmp/flecha-smoke/program
+              /tmp/flecha-smoke/program
+            '

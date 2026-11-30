@@ -56,6 +56,7 @@ jobs:
           sudo install -m 0644 public/flecha-archive-keyring.gpg \
             /etc/apt/keyrings/flecha-archive-keyring.gpg
           sed "s|https://apt.flecha-lang.org|file:$PWD/public|" \
+            flecha.sources \
             | sudo tee /etc/apt/sources.list.d/flecha-test.sources >/dev/null
           sudo apt-get update
           sudo apt-get install -y flecha

@@ -56,7 +56,14 @@ jobs:
         run: |
           scripts/build-repository.sh \
             .work/packages public stable "$APT_SIGNING_KEY"
-          install -m 0644 flecha.sources CNAME public/
+          install -m 0644 flecha.sources CNAME install.sh public/
+
+      - name: Verify installer assets
+        run: |
+          key_sha=$(sha256sum public/flecha-archive-keyring.gpg | awk '{ print $1 }')
+          sources_sha=$(sha256sum public/flecha.sources | awk '{ print $1 }')
+          grep -Fx "readonly ARCHIVE_KEY_SHA256='$key_sha'" public/install.sh
+          grep -Fx "readonly SOURCES_SHA256='$sources_sha'" public/install.sh
 
       - name: Validate repository metadata
         run: scripts/validate-repository.sh public stable

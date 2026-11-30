@@ -7,7 +7,39 @@ the Flecha release workflow; it does not rebuild the compiler.
 ## Install Flecha
 
 Flecha currently supports 64-bit Debian and Ubuntu systems (`amd64`). Install
-the repository key and source definition, then install Flecha:
+the repository and the complete toolchain with one command:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://apt.flecha-lang.org/install.sh \
+  | sudo bash
+```
+
+The installer downloads the archive key and source definition over HTTPS,
+verifies their expected checksums, installs them with fixed permissions, runs
+`apt-get update`, and installs `flecha`. Repository setup is required only
+once; future installs and upgrades use the normal APT commands:
+
+```sh
+sudo apt-get update
+sudo apt-get install flecha
+```
+
+The installer accepts no arguments or configuration overrides and must run as
+root. To audit it before running it, download and inspect it first:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSLo flecha-install.sh \
+  https://apt.flecha-lang.org/install.sh
+less flecha-install.sh
+sudo bash flecha-install.sh
+rm flecha-install.sh
+```
+
+### Manual repository setup
+
+The following commands are the auditable alternative to the bootstrap
+installer. They install the same repository key and source definition:
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -18,7 +50,7 @@ curl --proto '=https' --tlsv1.2 -fsSL \
   https://apt.flecha-lang.org/flecha.sources \
   | sudo tee /etc/apt/sources.list.d/flecha.sources >/dev/null
 sudo apt-get update
-sudo apt-get install flecha
+sudo apt-get install -y flecha
 ```
 
 Verify the complete toolchain:
@@ -41,7 +73,8 @@ library, documentation, and editor support together.
 - `scripts/build-repository.sh` validates package metadata, creates APT indexes,
   signs `InRelease` and `Release.gpg`, and exports the public key.
 - `.github/workflows/test.yml` qualifies the complete repository with an
-  ephemeral signing key and a clean APT installation.
+  ephemeral signing key and tests the public bootstrap flow in a clean Ubuntu
+  container.
 - `.github/workflows/publish.yml` signs and atomically deploys the repository to
   GitHub Pages with the production key.
 

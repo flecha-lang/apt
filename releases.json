@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "repository": "segfaultcafe/flecha",
+  "releases": [
+    {
+      "version": "0.4.0",
+      "asset": "flecha-0.4.0-linux-x86_64.deb",
+      "sha256": "e66356ec26d4b5af7809670c32724ac07f59ac7a9ab3030540fb9a0d024a4d08"
+    }
+  ]
+}
